@@ -125,7 +125,18 @@ export function createEvidenceOAuth({store,clients=[],inspectClient,approveActor
    if(!Array.isArray(redirect_uris)||redirect_uris.length<1||redirect_uris.length>4||new Set(redirect_uris).size!==redirect_uris.length||[...redirect_uris].some(uri=>!CLAUDE_REDIRECTS.includes(uri)&&!configured.some(c=>c.redirectUri===uri)))throw error(400,'invalid_redirect_uri');
    if(!validName(client_name)||token_endpoint_auth_method!=='none'||!Array.isArray(grant_types)||new Set(grant_types).size!==grant_types.length||[...grant_types].some(grant=>!GRANTS.includes(grant))||!Array.isArray(response_types)||response_types.length!==1||response_types[0]!=='code')invalid();
    const registered={client_id:'dcr_'+random(),client_name,redirect_uris:[...redirect_uris],grant_types:[...grant_types],response_types:['code'],token_endpoint_auth_method,client_id_issued_at:Math.floor(now()/1000)};
-   await write(s=>{s=rate(s,'register');if(s.clients.length>=64||hasClient(s,registered.client_id))throw error(503,'temporarily_unavailable');return {...s,clients:[...s.clients,registered]};});
+   await write(s=>{
+    s=rate(s,'register');
+    if(hasClient(s,registered.client_id))throw error(503,'temporarily_unavailable');
+    const clients=[...s.clients];
+    if(clients.length>=64){
+     const active=new Set([...s.transactions.map(t=>t.clientId),...s.families.filter(g=>!g.revoked).map(g=>g.clientId)]);
+     const oldestUnused=clients.findIndex(c=>!active.has(c.client_id));
+     if(oldestUnused===-1)throw error(503,'temporarily_unavailable');
+     clients.splice(oldestUnused,1);
+    }
+    return {...s,clients:[...clients,registered]};
+   });
    return structuredClone(registered);
   },
   async begin(input){
@@ -133,7 +144,7 @@ export function createEvidenceOAuth({store,clients=[],inspectClient,approveActor
    // Optional presentation hint only: never changes issuer, resource, scope or authority.
    if((input&&typeof input==='object'&&!Array.isArray(input))&&Object.hasOwn(input,'ui_locales')){if(typeof input.ui_locales!=='string'||input.ui_locales.length>128||/[\u0000-\u001f\u007f]/.test(input.ui_locales)||!/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*(?: [A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*){0,3}(?![\s\S])/.test(input.ui_locales))reject();keys.push('ui_locales');}
    if(!exact(input,keys)||input.resource!==resource||input.scope!==EVIDENCE_SCOPE||input.response_type!=='code'||input.code_challenge_method!=='S256'||!secret(input.code_challenge)||typeof input.state!=='string'||!input.state||input.state.length>512||/[^\x20-\x7e]/.test(input.state))reject();await write(s=>rate(s,'authorize'));const c=await client(input.client_id);if(!c.grants.includes('authorization_code')||!c.redirectUris.includes(input.redirect_uri))throw error(400,'invalid_client');
-   const id=random(),cookie=random(),expiresAt=now()+FIVE;await write(s=>{if(s.transactions.length>=128)throw error(503,'temporarily_unavailable');return {...s,transactions:[...s.transactions,{id,cookieHash:hash(cookie),clientId:c.id,clientName:c.name,resource,redirectUri:input.redirect_uri,state:input.state,challenge:input.code_challenge,expiresAt,status:'pending',inspections:[],attempts:0,decisionAttempts:0}]};});return {transactionId:id,location:`${origin}/?tab=strategy&remoteEvidenceTransaction=${id}`,cookie:authorizationCookie(id,cookie)};
+   const id=random(),cookie=random(),expiresAt=now()+FIVE;await write(s=>{if(!hasClient(s,c.id))throw error(400,'invalid_client');if(s.transactions.length>=128)throw error(503,'temporarily_unavailable');return {...s,transactions:[...s.transactions,{id,cookieHash:hash(cookie),clientId:c.id,clientName:c.name,resource,redirectUri:input.redirect_uri,state:input.state,challenge:input.code_challenge,expiresAt,status:'pending',inspections:[],attempts:0,decisionAttempts:0}]};});return {transactionId:id,location:`${origin}/?tab=strategy&remoteEvidenceTransaction=${id}`,cookie:authorizationCookie(id,cookie)};
   },
   async inspect({bearer,organizationId,transactionId,cookie}){
    const subject=await owner(bearer,organizationId),proof=random();let output;await write(s=>{const t=transaction(s,transactionId,cookie);if(t.status!=='pending'||t.attempts>=5)throw error(403,'access_denied');output={transactionId:t.id,organizationId,inspectionToken:proof,clientId:t.clientId,clientName:t.clientName,resource:t.resource,scope:EVIDENCE_SCOPE,maxLifetimeMs:EIGHT,expiresAt:t.expiresAt,status:'pending',owner:{userId:subject.userId,email:subject.email}};return {...s,transactions:s.transactions.map(x=>x.id===t.id?{...x,attempts:x.attempts+1,inspections:[...x.inspections,{hash:hash(proof),subject,organizationId}]}:x)};});return output;

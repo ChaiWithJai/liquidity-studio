@@ -13,11 +13,11 @@ async function fixture(t,clients=[client]){
  const oauth=createEvidenceOAuth({store,clients,inspectClient:async()=>metadata,engineFactory:createEvidenceOAuthEngine,now:()=>clock,
   approveActor:async({token},org)=>{if(token!=='google-fixture'||!['org','other'].includes(org))throw Error();return {userId:actor,uid,email:'owner@example.test'};},
   authorizeDelegate:async g=>{await authorityHook?.(g);return enabled&&g.userId===actor&&g.uid===uid&&['org','other'].includes(g.organizationId);}});
- const begin=async()=>{const verifier=randomBytes(32).toString('base64url');const result=await oauth.begin({client_id:client.clientId,redirect_uri:client.redirectUri,resource:EVIDENCE_RESOURCE,scope:'evidence:read',response_type:'code',state:'host-state',code_challenge:digest(verifier),code_challenge_method:'S256'});return {...result,verifier,cookie:result.cookie.split(';')[0]};};
+ const begin=async(selected=client)=>{const verifier=randomBytes(32).toString('base64url');const result=await oauth.begin({client_id:selected.clientId,redirect_uri:selected.redirectUri,resource:EVIDENCE_RESOURCE,scope:'evidence:read',response_type:'code',state:'host-state',code_challenge:digest(verifier),code_challenge_method:'S256'});return {...result,verifier,cookie:result.cookie.split(';')[0]};};
  const inspect=async(p,org='org')=>oauth.inspect({bearer:'google-fixture',organizationId:org,transactionId:p.transactionId,cookie:p.cookie});
  const decide=async(p,inspection,approved=true)=>oauth.decide({bearer:'google-fixture',organizationId:inspection.organizationId,transactionId:p.transactionId,cookie:p.cookie,inspectionToken:inspection.inspectionToken,approved});
- const code=async()=>{const p=await begin();const i=await inspect(p);await decide(p,i);const done=await oauth.complete(p);return {...p,authorizationCode:new URL(done.location).searchParams.get('code'),done};};
- const exchange=async p=>oauth.token({grant_type:'authorization_code',client_id:client.clientId,resource:EVIDENCE_RESOURCE,code:p.authorizationCode,redirect_uri:client.redirectUri,code_verifier:p.verifier});
+ const code=async selected=>{const p=await begin(selected);const i=await inspect(p);await decide(p,i);const done=await oauth.complete(p);return {...p,authorizationCode:new URL(done.location).searchParams.get('code'),done};};
+ const exchange=async(p,selected=client)=>oauth.token({grant_type:'authorization_code',client_id:selected.clientId,resource:EVIDENCE_RESOURCE,code:p.authorizationCode,redirect_uri:selected.redirectUri,code_verifier:p.verifier});
  return {store,oauth,begin,inspect,decide,code,exchange,disable:()=>enabled=false,switchOwner:()=>{uid='uid-two';actor='second';},advance:ms=>clock+=ms,time:()=>clock,onAuthority:hook=>authorityHook=hook};
 }
 test('CIMD plural authentication intersection accepts none despite legacy private-key preference',()=>{
@@ -105,7 +105,28 @@ test('registration validates metadata, rate-limits, and caps persisted clients',
  const registered=await f.oauth.register({redirect_uris});assert.match(registered.client_id,/^dcr_[A-Za-z0-9_-]{43}$/);assert.deepEqual(registered.redirect_uris,redirect_uris);assert.deepEqual(registered.grant_types,['authorization_code']);
  assert.deepEqual((await f.store.get('defiant-evidence-oauth:v1')).clients,[registered]);
  for(let i=1;i<64;i++){if(i%10===0){await assert.rejects(f.oauth.register({redirect_uris}),{status:429});f.advance(60000);}await f.oauth.register({redirect_uris});}
- await assert.rejects(f.oauth.register({redirect_uris}),{status:503});assert.equal((await f.store.get('defiant-evidence-oauth:v1')).clients.length,64);
+ assert.equal((await f.store.get('defiant-evidence-oauth:v1')).clients.length,64);
+});
+
+test('a 65th registration evicts the oldest unused client, preserving active transactions and grants',async t=>{
+ const f=await fixture(t),redirectUri='https://claude.ai/api/mcp/auth_callback',register=()=>f.oauth.register({redirect_uris:[redirectUri],grant_types:['authorization_code','refresh_token']});
+ const granted={clientId:(await register()).client_id,redirectUri};
+ const pending={clientId:(await register()).client_id,redirectUri};
+ const unused={clientId:(await register()).client_id,redirectUri};
+ for(let i=3;i<64;i++){if(i%10===0)f.advance(60000);await register();}
+ const token=await f.exchange(await f.code(granted),granted);
+ f.advance(300000);
+ const current=await f.begin(pending);
+ const replacement=await register();
+ const clients=(await f.store.get('defiant-evidence-oauth:v1')).clients.map(c=>c.client_id);
+ assert.equal(clients.length,64);
+ assert.ok(clients.includes(granted.clientId));
+ assert.ok(clients.includes(pending.clientId));
+ assert.equal(clients.at(-1),replacement.client_id);
+ await assert.rejects(f.begin(unused),{status:400,oauthCode:'invalid_client'});
+ assert.equal((await f.inspect(current)).clientId,pending.clientId);
+ const refreshed=await f.oauth.token({grant_type:'refresh_token',client_id:granted.clientId,resource:EVIDENCE_RESOURCE,refresh_token:token.refresh_token});
+ assert.equal((await f.oauth.verifyAccessToken(refreshed.access_token)).clientId,granted.clientId);
 });
 
 test('retained and current access expire at their original five-minute deadlines, never at refresh time',async t=>{
