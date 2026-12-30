@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash,randomBytes} from 'node:crypto';
 import {DurableStore} from './storage.js';
-import {createEvidenceOAuth,EVIDENCE_RESOURCE,EVIDENCE_ISSUER,authorizationCookie,selectCimdAuthentication,oauthHostConfiguration} from './defiant-evidence-oauth.js';
+import {createEvidenceOAuth,EVIDENCE_RESOURCE,EVIDENCE_ISSUER,authorizationCookie,selectCimdAuthentication,oauthHostConfiguration,oauthClientConfiguration} from './defiant-evidence-oauth.js';
 import {createEvidenceOAuthEngine} from './defiant-evidence-oauth-engine.js';
 import {createCimdInspector} from './defiant-evidence-oauth-client.js';
 const client={clientId:'https://chatgpt.com/oauth/client.json',redirectUri:'https://chatgpt.com/connector_platform_oauth_redirect',clientName:'ChatGPT evidence'};
@@ -78,11 +78,35 @@ test('invalid short PKCE verifier is consumed by actual patched engine, not retr
  const f=await fixture(t),p=await f.code();await assert.rejects(f.oauth.token({grant_type:'authorization_code',client_id:client.clientId,resource:EVIDENCE_RESOURCE,code:p.authorizationCode,redirect_uri:client.redirectUri,code_verifier:'x'}));await assert.rejects(f.exchange(p));
 });
 
-test('deployment host configuration is bounded exact existing-service metadata, never forwarded authority',()=>{
- const tag='evidence-oauth-candidate---liquidity-studio-x4fdad2sga-uk.a.run.app';assert.deepEqual(oauthHostConfiguration(JSON.stringify(['studio.chaiwithjai.com',tag])),['studio.chaiwithjai.com','liquidity-studio-x4fdad2sga-uk.a.run.app',tag]);
- for(const value of [[tag],['studio.chaiwithjai.com',tag,tag],['studio.chaiwithjai.com','evil.example'],['studio.chaiwithjai.com',tag+':443'],['studio.chaiwithjai.com',tag+'/'],['studio.chaiwithjai.com','*.a.run.app'],['studio.chaiwithjai.com','x---another-service.a.run.app'],'x'.repeat(1025)])assert.throws(()=>oauthHostConfiguration(value));
+test('deployment host configuration preserves the configured canonical host and exact aliases',()=>{
+ const canonical='client.defiantxrecords.com',run='liquidity-studio-x4fdad2sga-uk.a.run.app';
+ assert.deepEqual(oauthHostConfiguration(),['studio.chaiwithjai.com',run]);
+ assert.deepEqual(oauthHostConfiguration(JSON.stringify([canonical,run])),[canonical,run]);
+ assert.deepEqual(oauthHostConfiguration([run]),[run]);
+ assert.deepEqual(oauthHostConfiguration(['localhost']),['localhost']);
+ for(const value of [[],[canonical,run,run],[canonical,run+':443'],[canonical,run+'/'],[canonical,'*.a.run.app'],[canonical,'https://'+run],[canonical,'Upper.example'],[canonical,run+'\n'],[canonical,'-bad.example'],[canonical,run,'a.example','b.example','c.example'],'x'.repeat(1025)])assert.throws(()=>oauthHostConfiguration(value));
 });
 
+test('configured Claude static clients use exact callbacks and do not fetch CIMD',async t=>{
+ const claude={clientId:'claude.static-1',redirectUri:'https://claude.ai/api/mcp/auth_callback',clientName:'Claude'};
+ const clients=[client,...Array.from({length:6},(_,i)=>({...claude,clientId:'claude-'+i})),claude];
+ assert.deepEqual(oauthClientConfiguration(clients),clients);
+ assert.deepEqual(oauthClientConfiguration([{...claude,clientId:'https://claude.com/oauth/client.json'}])[0].redirectUri,claude.redirectUri);
+ for(const invalid of [[...clients,{...claude,clientId:'ninth'}],[claude,claude],[{...claude,redirectUri:claude.redirectUri+'/'}],[{...claude,clientId:'https://unapproved.example/metadata'}],[{...claude,clientId:'claude\n'}]])assert.throws(()=>oauthClientConfiguration(invalid));
+ const f=await fixture(t,[claude]);
+ const begun=await f.oauth.begin({client_id:claude.clientId,redirect_uri:claude.redirectUri,resource:EVIDENCE_RESOURCE,scope:'evidence:read',response_type:'code',state:'host-state',code_challenge:digest('v'.repeat(43)),code_challenge_method:'S256'});
+ assert.equal(new URL(begun.location).searchParams.get('remoteEvidenceTransaction'),begun.transactionId);
+});
+
+test('registration validates metadata, rate-limits, and caps persisted clients',async t=>{
+ const f=await fixture(t),redirect_uris=['https://claude.ai/api/mcp/auth_callback',client.redirectUri];
+ for(const invalid of [[],[redirect_uris[0],redirect_uris[0]],['https://claude.ai/api/mcp/auth_callback?extra=1']])await assert.rejects(f.oauth.register({redirect_uris:invalid}),{status:400,oauthCode:'invalid_redirect_uri'});
+ for(const invalid of [{client_name:''},{client_name:'Claude\u0000'},{token_endpoint_auth_method:'client_secret_basic'},{grant_types:['implicit']},{response_types:['token']}])await assert.rejects(f.oauth.register({redirect_uris,...invalid}),{status:400,oauthCode:'invalid_client_metadata'});
+ const registered=await f.oauth.register({redirect_uris});assert.match(registered.client_id,/^dcr_[A-Za-z0-9_-]{43}$/);assert.deepEqual(registered.redirect_uris,redirect_uris);assert.deepEqual(registered.grant_types,['authorization_code']);
+ assert.deepEqual((await f.store.get('defiant-evidence-oauth:v1')).clients,[registered]);
+ for(let i=1;i<64;i++){if(i%10===0){await assert.rejects(f.oauth.register({redirect_uris}),{status:429});f.advance(60000);}await f.oauth.register({redirect_uris});}
+ await assert.rejects(f.oauth.register({redirect_uris}),{status:503});assert.equal((await f.store.get('defiant-evidence-oauth:v1')).clients.length,64);
+});
 
 test('retained and current access expire at their original five-minute deadlines, never at refresh time',async t=>{
  const f=await fixture(t),first=await f.exchange(await f.code());const original=await f.oauth.verifyAccessToken(first.access_token);f.advance(1000);const next=await f.oauth.token({grant_type:'refresh_token',client_id:client.clientId,resource:EVIDENCE_RESOURCE,refresh_token:first.refresh_token});const family=await f.oauth.verifyAccessToken(next.access_token);assert.equal(family.expiresAt,original.expiresAt);assert.equal(family.accessTokens[0].expiresAt,original.accessExpiresAt);assert.equal(family.accessExpiresAt,f.time()+300000);

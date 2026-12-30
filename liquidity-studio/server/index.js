@@ -299,7 +299,7 @@ export function createHttpServer(
       return;
     }
     const remotePath=(req.url||'').split('?')[0];
-    if(remotePath.startsWith('/mcp/defiant-evidence')||remotePath.startsWith('/oauth/defiant-evidence')||remotePath.startsWith('/api/studio/remote-evidence/')||remotePath.startsWith('/.well-known/oauth-protected-resource/mcp/defiant-evidence')||remotePath.startsWith('/.well-known/oauth-authorization-server/oauth/defiant-evidence')){
+    if(remotePath.startsWith('/mcp/defiant-evidence')||remotePath.startsWith('/oauth/defiant-evidence')||remotePath.startsWith('/api/studio/remote-evidence/')||remotePath==='/.well-known/oauth-protected-resource'||remotePath==='/.well-known/oauth-authorization-server'||remotePath.startsWith('/.well-known/oauth-protected-resource/mcp/defiant-evidence')||remotePath.startsWith('/.well-known/oauth-authorization-server/oauth/defiant-evidence')){
       if(!enableRemoteEvidence)return json(404,{error:'Not found'});
       try{await(await loadRemoteEvidence()).handle(req,res);}catch{if(!res.headersSent)return json(503,{error:'Remote evidence unavailable'});}
       return;

@@ -43871,8 +43871,13 @@ function createDefiantEvidenceService({ organizationId: organizationId2, authori
 
 // server/defiant-evidence-oauth.js
 import { createHash as createHash6, randomBytes, timingSafeEqual } from "node:crypto";
-var EVIDENCE_RESOURCE = "https://studio.chaiwithjai.com/mcp/defiant-evidence";
-var EVIDENCE_ISSUER = "https://studio.chaiwithjai.com/oauth/defiant-evidence";
+var DEFAULT_HOST = "studio.chaiwithjai.com";
+var hostname3 = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*(?=[a-z0-9-]*[a-z])[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?![\s\S])/;
+function evidenceEndpoints(canonicalHost = DEFAULT_HOST) {
+  const origin = "https://" + canonicalHost;
+  return { origin, resource: origin + "/mcp/defiant-evidence", issuer: origin + "/oauth/defiant-evidence", resourceMetadataUrl: origin + "/.well-known/oauth-protected-resource/mcp/defiant-evidence" };
+}
+var { resource: EVIDENCE_RESOURCE, issuer: EVIDENCE_ISSUER } = evidenceEndpoints();
 var EVIDENCE_SCOPE = "evidence:read";
 var KEY = "defiant-evidence-oauth:v1";
 var COOKIE = "__Host-defiant_oauth";
@@ -43888,11 +43893,35 @@ var exact6 = (o, keys2) => o && typeof o === "object" && !Array.isArray(o) && Ob
 var reject = () => {
   throw error46(400, "invalid_request");
 };
+var MAX_OAUTH_CLIENTS = 8;
+var GRANTS = ["authorization_code", "refresh_token"];
+var CLAUDE_REDIRECTS = ["https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback"];
+var chatgptClient = (id7) => /^https:\/\/chatgpt\.com\/oauth\/(?:client\.json|[A-Za-z0-9_-]{1,128}\/client\.json)(?![\s\S])/.test(id7);
+var claudeClient = (id7) => {
+  if (!/^https:\/\/claude\.(?:ai|com)\/[A-Za-z0-9._~/-]+(?![\s\S])/.test(id7) || id7.length > 2048) return false;
+  return new URL(id7).href === id7;
+};
+var validName = (v) => typeof v === "string" && v.length >= 1 && v.length <= 200 && !new RegExp("\\p{Cc}", "u").test(v);
+function oauthHostConfiguration(input = [DEFAULT_HOST, "liquidity-studio-x4fdad2sga-uk.a.run.app"]) {
+  if (typeof input === "string") {
+    if (input.length > 1024) throw TypeError("Invalid remote evidence hosts");
+    try {
+      input = JSON.parse(input);
+    } catch {
+      throw TypeError("Invalid remote evidence hosts");
+    }
+  }
+  if (!Array.isArray(input) || input.length < 1 || input.length > 4 || new Set(input).size !== input.length || [...input].some((h) => typeof h !== "string" || h.length > 253 || !hostname3.test(h) || new URL("https://" + h).hostname !== h)) throw TypeError("Invalid remote evidence hosts");
+  return Object.freeze([...input]);
+}
 function oauthClientConfiguration(input = []) {
-  if (!Array.isArray(input) || input.length > 2) throw TypeError("Invalid configured OAuth clients");
+  if (!Array.isArray(input) || input.length > MAX_OAUTH_CLIENTS) throw TypeError("Invalid configured OAuth clients");
   const seen = /* @__PURE__ */ new Set();
-  return input.map((c) => {
-    if (!exact6(c, ["clientId", "redirectUri", "clientName"]) || typeof c.clientId !== "string" || !/^https:\/\/chatgpt\.com\/oauth\/(?:client\.json|[A-Za-z0-9_-]{1,128}\/client\.json)$/.test(c.clientId) || seen.has(c.clientId) || typeof c.redirectUri !== "string" || !/^https:\/\/chatgpt\.com\/(?:connector_platform_oauth_redirect|connector\/oauth\/[A-Za-z0-9_-]{1,128})$/.test(c.redirectUri) || typeof c.clientName !== "string" || !c.clientName || c.clientName.length > 200 || /[\u0000-\u001f\u007f]/.test(c.clientName)) throw TypeError("Invalid configured OAuth client");
+  return [...input].map((c) => {
+    if (!exact6(c, ["clientId", "redirectUri", "clientName"]) || typeof c.clientId !== "string" || seen.has(c.clientId) || typeof c.redirectUri !== "string" || !validName(c.clientName)) throw TypeError("Invalid configured OAuth client");
+    const chatgpt = chatgptClient(c.clientId) && /^https:\/\/chatgpt\.com\/(?:connector_platform_oauth_redirect|connector\/oauth\/[A-Za-z0-9_-]{1,128})(?![\s\S])/.test(c.redirectUri);
+    const claude = CLAUDE_REDIRECTS.includes(c.redirectUri) && (chatgptClient(c.clientId) || claudeClient(c.clientId) || /^[A-Za-z0-9._-]{1,128}(?![\s\S])/.test(c.clientId));
+    if (!chatgpt && !claude) throw TypeError("Invalid configured OAuth client");
     seen.add(c.clientId);
     return Object.freeze({ ...c });
   });
@@ -43914,7 +43943,8 @@ function cookieProof(header, transactionId) {
   if (parts.length !== 2 || parts[0] !== transactionId || !secret(parts[0]) || !secret(parts[1])) throw error46(403, "access_denied");
   return hash12(parts[1]);
 }
-function createEvidenceOAuth({ store, clients = [], inspectClient, approveActor, authorizeDelegate, engineFactory, now = () => Date.now() } = {}) {
+function createEvidenceOAuth({ store, clients = [], inspectClient, approveActor, authorizeDelegate, engineFactory, now = () => Date.now(), canonicalHost = DEFAULT_HOST } = {}) {
+  const { origin, resource, issuer } = evidenceEndpoints(oauthHostConfiguration([canonicalHost])[0]);
   const configured = oauthClientConfiguration(clients);
   if (typeof store?.get !== "function" || typeof store?.update !== "function" || [inspectClient, approveActor, authorizeDelegate, engineFactory].some((v) => typeof v !== "function")) throw TypeError("OAuth authority, client verifier and engine required");
   const plainFamily = (g) => g && typeof g === "object" && !Array.isArray(g);
@@ -43929,8 +43959,9 @@ function createEvidenceOAuth({ store, clients = [], inspectClient, approveActor,
   const matchesAccess = (g, digest3) => accessEntries(g).some((a) => equal(a.hash, digest3));
   const state = (old) => {
     const s = old || { version: 1, transactions: [], families: [], tombstones: [], rates: { window: 0, authorize: 0, token: 0, revoke: 0 } };
-    if (s.version !== 1 || !Array.isArray(s.transactions) || s.transactions.length > 128 || !Array.isArray(s.families) || s.families.length > 64 || !Array.isArray(s.tombstones) || s.tombstones.length > 4096) throw error46(503, "temporarily_unavailable");
-    return { ...s, transactions: s.transactions.filter((t) => t.expiresAt > now()), families: s.families.map((g) => {
+    const clients2 = s.clients === void 0 ? [] : s.clients;
+    if (s.version !== 1 || !Array.isArray(clients2) || clients2.length > 64 || !Array.isArray(s.transactions) || s.transactions.length > 128 || !Array.isArray(s.families) || s.families.length > 64 || !Array.isArray(s.tombstones) || s.tombstones.length > 4096) throw error46(503, "temporarily_unavailable");
+    return { ...s, clients: clients2, transactions: s.transactions.filter((t) => t.expiresAt > now()), families: s.families.map((g) => {
       accessEntries(g);
       return { ...g, accessTokens: (g.accessTokens || []).filter((a) => a.expiresAt > now()) };
     }).filter((g) => g.expiresAt > now()), tombstones: s.tombstones.filter((t) => t.expiresAt > now()) };
@@ -43939,14 +43970,20 @@ function createEvidenceOAuth({ store, clients = [], inspectClient, approveActor,
   const rate = (s, kind) => {
     const window = Math.floor(now() / 6e4);
     const rates = s.rates.window === window ? { ...s.rates } : { window, authorize: 0, token: 0, revoke: 0 };
-    if (++rates[kind] > (kind === "authorize" ? 30 : 120)) throw error46(429, "temporarily_unavailable");
+    rates[kind] = (rates[kind] || 0) + 1;
+    if (rates[kind] > (kind === "register" ? 10 : kind === "authorize" ? 30 : 120)) throw error46(429, "temporarily_unavailable");
     return { ...s, rates };
   };
+  const hasClient = (s, id7) => configured.some((c) => c.clientId === id7) || s.clients.some((c) => c.client_id === id7);
   const client = async (id7) => {
     const c = configured.find((c2) => c2.clientId === id7);
-    if (!c) throw error46(400, "invalid_client");
-    selectCimdAuthentication(await inspectClient(c), c);
-    return { id: c.clientId, redirectUris: [c.redirectUri], grants: ["authorization_code", "refresh_token"], name: c.clientName };
+    if (c) {
+      if (c.clientId.startsWith("https://")) selectCimdAuthentication(await inspectClient(c), c);
+      return { id: c.clientId, redirectUris: [c.redirectUri], grants: GRANTS, name: c.clientName };
+    }
+    const registered = state(await store.get(KEY)).clients.find((c2) => c2.client_id === id7);
+    if (!registered) throw error46(400, "invalid_client");
+    return { id: registered.client_id, redirectUris: registered.redirect_uris, grants: registered.grant_types, name: registered.client_name };
   };
   const authority = async (g) => {
     try {
@@ -43969,7 +44006,7 @@ function createEvidenceOAuth({ store, clients = [], inspectClient, approveActor,
   const transaction = (s, id7, header) => {
     if (!secret(id7)) reject();
     const t = s.transactions.find((t2) => t2.id === id7);
-    if (!t || !equal(t.cookieHash, cookieProof(header, id7))) throw error46(403, "access_denied");
+    if (!t || t.resource !== resource || !equal(t.cookieHash, cookieProof(header, id7))) throw error46(403, "access_denied");
     return t;
   };
   function tokenModel(context) {
@@ -43998,7 +44035,7 @@ function createEvidenceOAuth({ store, clients = [], inspectClient, approveActor,
       getAuthorizationCode: async (supplied) => {
         if (!secret(supplied)) return false;
         const t = state(await store.get(KEY)).transactions.find((t2) => equal(t2.codeHash, hash12(supplied)) && !t2.codeConsumed && t2.status === "code-issued");
-        if (!t || !secret(t.challenge)) return false;
+        if (!t || t.resource !== resource || !secret(t.challenge)) return false;
         const user = { ...t.subject, organizationId: t.organizationId, approvedAt: t.approvedAt, expiresAt: t.grantExpiresAt };
         await authority(user);
         context.codeId = t.id;
@@ -44025,7 +44062,7 @@ function createEvidenceOAuth({ store, clients = [], inspectClient, approveActor,
           await write((current) => ({ ...current, families: current.families.map((g2) => g2.id === old.familyId && g2.clientId === context.clientId ? { ...g2, revoked: true } : g2) }));
           return false;
         }
-        const g = s.families.find((g2) => !g2.revoked && equal(g2.refreshHash, digest3) && g2.clientId === context.clientId);
+        const g = s.families.find((g2) => !g2.revoked && equal(g2.refreshHash, digest3) && g2.clientId === context.clientId && g2.resource === resource);
         if (!g) return false;
         await authority(g);
         context.familyId = g.id;
@@ -44068,31 +44105,48 @@ function createEvidenceOAuth({ store, clients = [], inspectClient, approveActor,
             if (!t?.codeConsumed || t.status !== "code-issued" || t.grantId || !equal(t.codeHash, context.codeHash)) throw error46(400, "invalid_grant");
             if (s.families.length >= 64) throw error46(503, "temporarily_unavailable");
           }
-          const grant = { id: familyId, userId: user.userId, uid: user.uid, organizationId: user.organizationId, approvedAt: user.approvedAt, expiresAt: absolute, accessExpiresAt: accessExpiry, clientId: c.id, clientName: c.name, resource: EVIDENCE_RESOURCE, scope: EVIDENCE_SCOPE, accessHash: hash12(token.accessToken), accessTokens: retained, refreshHash: hash12(token.refreshToken), revoked: false };
+          const grant = { id: familyId, userId: user.userId, uid: user.uid, organizationId: user.organizationId, approvedAt: user.approvedAt, expiresAt: absolute, accessExpiresAt: accessExpiry, clientId: c.id, clientName: c.name, resource, scope: EVIDENCE_SCOPE, accessHash: hash12(token.accessToken), accessTokens: retained, refreshHash: c.grants.includes("refresh_token") ? hash12(token.refreshToken) : null, revoked: false };
           return { ...s, transactions: s.transactions.map((t) => t.id === context.codeId ? { ...t, grantId: familyId } : t), families: context.familyId ? s.families.map((g) => g.id === familyId ? { ...g, ...grant, claim: null } : g) : [...s.families, grant] };
         });
-        return { ...token, accessTokenExpiresAt: new Date(accessExpiry), refreshTokenExpiresAt: new Date(absolute), scope: [EVIDENCE_SCOPE], client: c, user };
+        const refresh = c.grants.includes("refresh_token");
+        return { ...token, accessTokenExpiresAt: new Date(accessExpiry), refreshToken: refresh ? token.refreshToken : void 0, refreshTokenExpiresAt: refresh ? new Date(absolute) : void 0, scope: [EVIDENCE_SCOPE], client: c, user };
       }
     };
   }
   return {
     configuredClients: configured,
+    async register(input) {
+      const invalid6 = () => {
+        throw error46(400, "invalid_client_metadata");
+      };
+      if (!input || typeof input !== "object" || Array.isArray(input)) invalid6();
+      const { redirect_uris, client_name = "Claude connector", token_endpoint_auth_method = "none", grant_types = ["authorization_code"], response_types = ["code"] } = input;
+      if (!Array.isArray(redirect_uris) || redirect_uris.length < 1 || redirect_uris.length > 4 || new Set(redirect_uris).size !== redirect_uris.length || [...redirect_uris].some((uri) => !CLAUDE_REDIRECTS.includes(uri) && !configured.some((c) => c.redirectUri === uri))) throw error46(400, "invalid_redirect_uri");
+      if (!validName(client_name) || token_endpoint_auth_method !== "none" || !Array.isArray(grant_types) || new Set(grant_types).size !== grant_types.length || [...grant_types].some((grant) => !GRANTS.includes(grant)) || !Array.isArray(response_types) || response_types.length !== 1 || response_types[0] !== "code") invalid6();
+      const registered = { client_id: "dcr_" + random(), client_name, redirect_uris: [...redirect_uris], grant_types: [...grant_types], response_types: ["code"], token_endpoint_auth_method, client_id_issued_at: Math.floor(now() / 1e3) };
+      await write((s) => {
+        s = rate(s, "register");
+        if (s.clients.length >= 64 || hasClient(s, registered.client_id)) throw error46(503, "temporarily_unavailable");
+        return { ...s, clients: [...s.clients, registered] };
+      });
+      return structuredClone(registered);
+    },
     async begin(input) {
       const keys2 = ["client_id", "redirect_uri", "resource", "scope", "response_type", "state", "code_challenge", "code_challenge_method"];
       if (input && typeof input === "object" && !Array.isArray(input) && Object.hasOwn(input, "ui_locales")) {
         if (typeof input.ui_locales !== "string" || input.ui_locales.length > 128 || /[\u0000-\u001f\u007f]/.test(input.ui_locales) || !/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*(?: [A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*){0,3}(?![\s\S])/.test(input.ui_locales)) reject();
         keys2.push("ui_locales");
       }
-      if (!exact6(input, keys2) || input.resource !== EVIDENCE_RESOURCE || input.scope !== EVIDENCE_SCOPE || input.response_type !== "code" || input.code_challenge_method !== "S256" || !secret(input.code_challenge) || typeof input.state !== "string" || !input.state || input.state.length > 512 || /[^\x20-\x7e]/.test(input.state)) reject();
+      if (!exact6(input, keys2) || input.resource !== resource || input.scope !== EVIDENCE_SCOPE || input.response_type !== "code" || input.code_challenge_method !== "S256" || !secret(input.code_challenge) || typeof input.state !== "string" || !input.state || input.state.length > 512 || /[^\x20-\x7e]/.test(input.state)) reject();
       await write((s) => rate(s, "authorize"));
       const c = await client(input.client_id);
-      if (input.redirect_uri !== c.redirectUris[0]) throw error46(400, "invalid_client");
+      if (!c.grants.includes("authorization_code") || !c.redirectUris.includes(input.redirect_uri)) throw error46(400, "invalid_client");
       const id7 = random(), cookie = random(), expiresAt = now() + FIVE;
       await write((s) => {
         if (s.transactions.length >= 128) throw error46(503, "temporarily_unavailable");
-        return { ...s, transactions: [...s.transactions, { id: id7, cookieHash: hash12(cookie), clientId: c.id, clientName: c.name, resource: EVIDENCE_RESOURCE, redirectUri: input.redirect_uri, state: input.state, challenge: input.code_challenge, expiresAt, status: "pending", inspections: [], attempts: 0, decisionAttempts: 0 }] };
+        return { ...s, transactions: [...s.transactions, { id: id7, cookieHash: hash12(cookie), clientId: c.id, clientName: c.name, resource, redirectUri: input.redirect_uri, state: input.state, challenge: input.code_challenge, expiresAt, status: "pending", inspections: [], attempts: 0, decisionAttempts: 0 }] };
       });
-      return { transactionId: id7, location: `https://studio.chaiwithjai.com/?tab=strategy&remoteEvidenceTransaction=${id7}`, cookie: authorizationCookie(id7, cookie) };
+      return { transactionId: id7, location: `${origin}/?tab=strategy&remoteEvidenceTransaction=${id7}`, cookie: authorizationCookie(id7, cookie) };
     },
     async inspect({ bearer, organizationId: organizationId2, transactionId, cookie }) {
       const subject = await owner(bearer, organizationId2), proof = random();
@@ -44120,7 +44174,7 @@ function createEvidenceOAuth({ store, clients = [], inspectClient, approveActor,
         return { ...s, transactions: s.transactions.map((x) => x.id !== t.id ? x : accepted ? { ...x, status: approved ? "approved" : "denied", subject, organizationId: organizationId2, approvedAt, grantExpiresAt: now() + EIGHT, inspections: [], decisionAttempts: x.decisionAttempts + 1 } : { ...x, decisionAttempts: x.decisionAttempts + 1 }) };
       });
       if (!accepted) throw error46(403, "access_denied");
-      return { completed: true, completionUrl: `https://studio.chaiwithjai.com/oauth/defiant-evidence/complete?transaction=${transactionId}` };
+      return { completed: true, completionUrl: `${issuer}/complete?transaction=${transactionId}` };
     },
     async complete({ transactionId, cookie }) {
       const t = transaction(state(await store.get(KEY)), transactionId, cookie);
@@ -44142,16 +44196,16 @@ function createEvidenceOAuth({ store, clients = [], inspectClient, approveActor,
         location.searchParams.set("code", response.authorizationCode);
         location.searchParams.set("state", t.state);
       }
-      location.searchParams.set("iss", EVIDENCE_ISSUER);
+      location.searchParams.set("iss", issuer);
       return { location: location.href, cookie: authorizationCookie(transactionId, random(), 0) };
     },
     async token(input) {
-      if (!input || typeof input !== "object" || Array.isArray(input) || input.resource !== EVIDENCE_RESOURCE || !["authorization_code", "refresh_token"].includes(input.grant_type)) reject();
+      if (!input || typeof input !== "object" || Array.isArray(input) || input.resource !== resource || !["authorization_code", "refresh_token"].includes(input.grant_type)) reject();
       const required2 = input.grant_type === "authorization_code" ? ["grant_type", "client_id", "resource", "code", "redirect_uri", "code_verifier"] : ["grant_type", "client_id", "resource", "refresh_token"];
       if (!exact6(input, required2)) reject();
       await write((s) => rate(s, "token"));
       const c = await client(input.client_id);
-      if (input.grant_type === "authorization_code" && input.redirect_uri !== c.redirectUris[0]) reject();
+      if (!c.grants.includes(input.grant_type) || input.grant_type === "authorization_code" && !c.redirectUris.includes(input.redirect_uri)) reject();
       const context = { clientId: c.id }, engine = await engineFactory(tokenModel(context));
       try {
         return await engine.token(input);
@@ -44163,22 +44217,21 @@ function createEvidenceOAuth({ store, clients = [], inspectClient, approveActor,
     },
     async verifyAccessToken(supplied) {
       if (!secret(supplied)) throw error46(401, "invalid_token");
-      const digest3 = hash12(supplied);
-      let g = state(await store.get(KEY)).families.find((g2) => !g2.revoked && matchesAccess(g2, digest3));
-      if (!g || g.expiresAt <= now() || g.resource !== EVIDENCE_RESOURCE || !configured.some((c) => c.clientId === g.clientId)) throw error46(401, "invalid_token");
+      const digest3 = hash12(supplied), s = state(await store.get(KEY));
+      const g = s.families.find((g2) => !g2.revoked && matchesAccess(g2, digest3));
+      if (!g || g.expiresAt <= now() || g.resource !== resource || !hasClient(s, g.clientId)) throw error46(401, "invalid_token");
       if (g.scope !== EVIDENCE_SCOPE) throw error46(403, "insufficient_scope");
       await authority(g);
-      const latest = state(await store.get(KEY)).families.find((x) => x.id === g.id && !x.revoked);
+      const current = state(await store.get(KEY)), latest = current.families.find((x) => x.id === g.id && !x.revoked);
       const issued = latest && accessEntries(latest).find((a) => equal(a.hash, digest3));
-      if (!latest || !issued || latest.resource !== EVIDENCE_RESOURCE || latest.clientId !== g.clientId || latest.organizationId !== g.organizationId || latest.userId !== g.userId || latest.uid !== g.uid) throw error46(401, "invalid_token");
+      if (!latest || !issued || !hasClient(current, latest.clientId) || latest.resource !== resource || latest.clientId !== g.clientId || latest.organizationId !== g.organizationId || latest.userId !== g.userId || latest.uid !== g.uid) throw error46(401, "invalid_token");
       return { ...latest, accessExpiresAt: issued.expiresAt };
     },
     async revokePublic({ token, client_id }) {
       await write((s) => {
         s = rate(s, "revoke");
-        const c = configured.find((c2) => c2.clientId === client_id);
-        if (!c || !secret(token)) return s;
-        const digest3 = hash12(token), g = s.families.find((g2) => g2.clientId === c.clientId && g2.resource === EVIDENCE_RESOURCE && (matchesAccess(g2, digest3) || equal(g2.refreshHash, digest3) || s.tombstones.some((t) => t.familyId === g2.id && equal(t.hash, digest3))));
+        if (!hasClient(s, client_id) || !secret(token)) return s;
+        const digest3 = hash12(token), g = s.families.find((g2) => g2.clientId === client_id && g2.resource === resource && (matchesAccess(g2, digest3) || equal(g2.refreshHash, digest3) || s.tombstones.some((t) => t.familyId === g2.id && equal(t.hash, digest3))));
         if (!g) return s;
         return { ...s, families: s.families.map((x) => x.id === g.id ? { ...x, revoked: true } : x) };
       });
@@ -44251,7 +44304,7 @@ function createCimdInspector({ fetchImpl = fetch, now = () => Date.now() } = {})
         size += part.value.byteLength;
       }
       const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes2.subarray(0, size)));
-      if (cache.size >= 2 && !cache.has(configured.clientId)) throw Error();
+      if (cache.size >= MAX_OAUTH_CLIENTS && !cache.has(configured.clientId)) throw Error();
       cache.set(configured.clientId, { value, until: now() + 3e5 });
       return structuredClone(value);
     } catch {
@@ -44269,7 +44322,7 @@ function createCimdInspector({ fetchImpl = fetch, now = () => Date.now() } = {})
 var AUTH = "/oauth/defiant-evidence";
 var API = "/api/studio/remote-evidence/";
 var fail7 = (status, code) => Object.assign(new Error(code), { status, oauthCode: code });
-var oauthErrorCodes = ["invalid_request", "invalid_client", "invalid_grant", "invalid_scope", "invalid_token", "insufficient_scope", "access_denied", "temporarily_unavailable"];
+var oauthErrorCodes = ["invalid_request", "invalid_client", "invalid_client_metadata", "invalid_redirect_uri", "invalid_grant", "invalid_scope", "invalid_token", "insufficient_scope", "access_denied", "temporarily_unavailable"];
 function observeOutcome(sink, event) {
   try {
     const result = sink(event);
@@ -44319,13 +44372,17 @@ function remoteEvidenceConfiguration(raw = "[]") {
   if (typeof raw !== "string" || raw.length > 8192) throw TypeError("Invalid remote evidence clients");
   return oauthClientConfiguration(JSON.parse(raw));
 }
-function createRemoteEvidence({ platform, provider, authorizeEvidence, semanticDependencies, clients = [], allowedHosts = ["studio.chaiwithjai.com"], fetchImpl = fetch, onToolOutcome = (event) => console.info(JSON.stringify(event)), onOAuthOutcome = (event) => console.info(JSON.stringify(event)) } = {}) {
-  if (platform?.identity?.mode !== "google" || typeof provider !== "function" || typeof authorizeEvidence !== "function" || !Array.isArray(allowedHosts) || !allowedHosts.length || allowedHosts.length > 4 || allowedHosts.some((h) => typeof h !== "string" || !h || /[\s/:]/.test(h))) throw TypeError("Managed private remote evidence wiring required");
+function createRemoteEvidence({ platform, provider, authorizeEvidence, semanticDependencies, clients = [], allowedHosts, fetchImpl = fetch, onToolOutcome = (event) => console.info(JSON.stringify(event)), onOAuthOutcome = (event) => console.info(JSON.stringify(event)) } = {}) {
+  if (platform?.identity?.mode !== "google" || typeof provider !== "function" || typeof authorizeEvidence !== "function") throw TypeError("Managed private remote evidence wiring required");
   if (typeof onToolOutcome !== "function" || typeof onOAuthOutcome !== "function") throw TypeError("Evidence outcome sink required");
+  allowedHosts = oauthHostConfiguration(allowedHosts);
+  const canonicalHost = allowedHosts[0], { resource, issuer, resourceMetadataUrl } = evidenceEndpoints(canonicalHost);
+  const allowedOrigins = /* @__PURE__ */ new Set([...allowedHosts.map((host) => "https://" + host), "https://chatgpt.com", "https://claude.ai", "https://claude.com"]);
   const identity = platform.identity, strategy = (organizationId2) => ({ raw: (actor) => authorizeEvidence(actor, organizationId2) });
   const oauth = createEvidenceOAuth({
     store: platform.store,
     clients,
+    canonicalHost,
     inspectClient: createCimdInspector({ fetchImpl }),
     engineFactory: createEvidenceOAuthEngine,
     approveActor: async ({ token }, organizationId2) => {
@@ -44339,27 +44396,28 @@ function createRemoteEvidence({ platform, provider, authorizeEvidence, semanticD
       return true;
     }
   });
-  const oauthMetadata = { issuer: EVIDENCE_ISSUER, authorization_endpoint: EVIDENCE_ISSUER + "/authorize", token_endpoint: EVIDENCE_ISSUER + "/token", revocation_endpoint: EVIDENCE_ISSUER + "/revoke", response_types_supported: ["code"], grant_types_supported: ["authorization_code", "refresh_token"], code_challenge_methods_supported: ["S256"], scopes_supported: [EVIDENCE_SCOPE], token_endpoint_auth_methods_supported: ["none"], client_id_metadata_document_supported: true, authorization_response_iss_parameter_supported: true };
-  const challenge = () => `Bearer resource_metadata="https://studio.chaiwithjai.com/.well-known/oauth-protected-resource/mcp/defiant-evidence", scope="${EVIDENCE_SCOPE}"`;
+  const oauthMetadata = { issuer, authorization_endpoint: issuer + "/authorize", token_endpoint: issuer + "/token", revocation_endpoint: issuer + "/revoke", registration_endpoint: issuer + "/register", response_types_supported: ["code"], grant_types_supported: ["authorization_code", "refresh_token"], code_challenge_methods_supported: ["S256"], scopes_supported: [EVIDENCE_SCOPE], token_endpoint_auth_methods_supported: ["none"], client_id_metadata_document_supported: true, authorization_response_iss_parameter_supported: true };
+  const challenge = () => `Bearer resource_metadata="${resourceMetadataUrl}", scope="${EVIDENCE_SCOPE}"`;
   const gate = requireBearerAuth({ verifier: { verifyAccessToken: async (token) => {
     try {
       const g = await oauth.verifyAccessToken(token);
-      return { token, clientId: g.clientId, scopes: [g.scope], expiresAt: g.accessExpiresAt / 1e3, resource: new URL(EVIDENCE_RESOURCE) };
+      return { token, clientId: g.clientId, scopes: [g.scope], expiresAt: g.accessExpiresAt / 1e3, resource: new URL(resource) };
     } catch (error47) {
       if (error47.status === 403) throw error47;
       throw new OAuthError(OAuthErrorCode.InvalidToken, "Authorization required");
     }
-  } }, requiredScopes: [EVIDENCE_SCOPE], expectedResource: new URL(EVIDENCE_RESOURCE), resourceMetadataUrl: "https://studio.chaiwithjai.com/.well-known/oauth-protected-resource/mcp/defiant-evidence" });
+  } }, requiredScopes: [EVIDENCE_SCOPE], expectedResource: new URL(resource), resourceMetadataUrl });
   async function route(request, operationSignal) {
     const url2 = new URL(request.url), path = url2.pathname;
-    if (!allowedHosts.includes(url2.host) || request.headers.has("origin") && !["https://studio.chaiwithjai.com", "https://chatgpt.com"].includes(request.headers.get("origin"))) return json2({ error: "access_denied" }, 403);
-    if (path === "/.well-known/oauth-authorization-server/oauth/defiant-evidence") {
+    if (!allowedHosts.includes(url2.host) || request.headers.has("origin") && !allowedOrigins.has(request.headers.get("origin"))) return json2({ error: "access_denied" }, 403);
+    if (path === "/.well-known/oauth-authorization-server" || path === "/.well-known/oauth-authorization-server" + AUTH) {
       if (url2.search) return json2({ error: "invalid_request" }, 400);
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, OPTIONS" } });
       if (request.method !== "GET") return json2({ error: "invalid_request" }, 405);
       return json2(oauthMetadata, 200, { "Access-Control-Allow-Origin": "*" });
     }
-    const metadata = oauthMetadataResponse(request, { oauthMetadata, resourceServerUrl: new URL(EVIDENCE_RESOURCE), scopesSupported: [EVIDENCE_SCOPE] });
+    const metadataRequest = path === "/.well-known/oauth-protected-resource" ? new Request(resourceMetadataUrl, { method: request.method, headers: request.headers }) : request;
+    const metadata = oauthMetadataResponse(metadataRequest, { oauthMetadata, resourceServerUrl: new URL(resource), scopesSupported: [EVIDENCE_SCOPE] });
     if (metadata) return metadata;
     let tokenOutcome;
     try {
@@ -44374,6 +44432,11 @@ function createRemoteEvidence({ platform, provider, authorizeEvidence, semanticD
         if (!exact7(input, ["transaction"])) throw fail7(400, "invalid_request");
         const result = await oauth.complete({ transactionId: input.transaction, cookie: request.headers.get("cookie") });
         return new Response(null, { status: 302, headers: { Location: result.location, "Set-Cookie": result.cookie, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
+      }
+      if (path === AUTH + "/register") {
+        if (request.method !== "POST" || url2.search || !/^application\/json(?:;|$)/i.test(request.headers.get("content-type") || "")) throw fail7(400, "invalid_request");
+        const input = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await readRemoteBody(request, 8192)));
+        return json2(await oauth.register(input), 201);
       }
       if (path === AUTH + "/token" || path === AUTH + "/revoke") {
         if (request.method !== "POST" || url2.search || !/^application\/x-www-form-urlencoded(?:;|$)/i.test(request.headers.get("content-type") || "")) throw fail7(400, "invalid_request");
@@ -44486,7 +44549,7 @@ function createRemoteEvidence({ platform, provider, authorizeEvidence, semanticD
   }
   const node = toNodeHandler({ fetch: serve }, { maxRequestBodySize: 65536 });
   return { handle: async (req, res) => {
-    if (typeof req.headers.host !== "string" || !allowedHosts.includes(req.headers.host) || req.headers.origin !== void 0 && (typeof req.headers.origin !== "string" || !["https://studio.chaiwithjai.com", "https://chatgpt.com"].includes(req.headers.origin))) {
+    if (typeof req.headers.host !== "string" || !allowedHosts.includes(req.headers.host) || req.headers.origin !== void 0 && !allowedOrigins.has(req.headers.origin)) {
       res.writeHead(403, { "Content-Type": "application/json", "Cache-Control": "no-store" });
       res.end(JSON.stringify({ error: "access_denied" }));
       return;
