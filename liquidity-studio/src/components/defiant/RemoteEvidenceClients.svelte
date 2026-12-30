@@ -5,7 +5,12 @@
  let alive=true,pending;
  const opaque=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{43}$/.test(value);
  const text=(value,max)=>typeof value==='string'&&value.length>0&&value.length<=max&&!/[\x00-\x1f\x7f]/.test(value);
- const resource='https://studio.chaiwithjai.com/mcp/defiant-evidence';
+ function validResource(value){
+  if(!text(value,2048))return false;
+  const url=new URL(value);
+  return url.protocol==='https:'&&value===url.origin+'/mcp/defiant-evidence'&&
+   (window.location.protocol==='https:'?url.origin===window.location.origin:!url.port&&/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(url.hostname));
+ }
  const ready=$derived(inspection&&inspection.transactionId===transactionId&&inspection.organizationId===organizationId&&inspection.owner.userId===userId&&inspection.expiresAt>clock);
  onMount(()=>{const timer=setInterval(()=>clock=Date.now(),1000);return ()=>clearInterval(timer);});
  onDestroy(()=>{alive=false;inspection=null;pending?.abort();});
@@ -21,7 +26,7 @@
    const result=await request(operation,{organizationId:org,...extra},{signal:pending.signal});
    if(!alive||org!==organizationId||actor!==userId||tx!==transactionId)return;
    if(operation==='inspect'){
-    if(result?.organizationId!==org||result.transactionId!==tx||!opaque(result.inspectionToken)||result.owner?.userId!==actor||!text(result.owner.email,320)||!text(result.clientId,2048)||!text(result.clientName,200)||result.resource!==resource||result.scope!=='evidence:read'||result.maxLifetimeMs!==28800000||!Number.isSafeInteger(result.expiresAt)||result.expiresAt<=clock||result.status!=='pending')throw Error('Invalid inspection');
+    if(result?.organizationId!==org||result.transactionId!==tx||!opaque(result.inspectionToken)||result.owner?.userId!==actor||!text(result.owner.email,320)||!text(result.clientId,2048)||!text(result.clientName,200)||!validResource(result.resource)||result.scope!=='evidence:read'||result.maxLifetimeMs!==28800000||!Number.isSafeInteger(result.expiresAt)||result.expiresAt<=clock||result.status!=='pending')throw Error('Invalid inspection');
     inspection=result;
    }else if(operation==='approve'||operation==='deny'){
     if(result?.completed!==true)throw Error('Invalid completion');const target=completion(result.completionUrl,tx);inspection=null;onComplete(target);

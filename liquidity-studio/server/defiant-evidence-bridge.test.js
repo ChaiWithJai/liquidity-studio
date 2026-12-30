@@ -8,7 +8,7 @@ const revision='a'.repeat(64);
 async function fixture(t,fetchImpl){
  const dir=await mkdtemp(join(tmpdir(),'evidence-bridge-'));await chmod(dir,0o700);t.after(()=>rm(dir,{recursive:true,force:true}));
  const config=join(dir,'config'),credential=join(dir,'credential');
- const c={version:1,organizationId:'example_org',origin:'https://studio.chaiwithjai.com',credentialFile:credential};
+ const c={version:1,organizationId:'example_org',origin:'https://client.defiantxrecords.com',credentialFile:credential};
  await writeFile(config,JSON.stringify(c),{mode:0o600});
  const token=async(value='a')=>writeFile(credential,JSON.stringify({version:2,organizationId:'example_org',accessToken:'ea.'+'1'.repeat(32)+'.'+value.repeat(43),renewalToken:'er.'+'1'.repeat(32)+'.'+'z'.repeat(43),accessExpiresAt:1000000+300000,expiresAt:1000000+28800000}),{mode:0o600});await token();
  return {dir,config,credential,c,token,bridge:await createPrivateEvidenceBridge({configurationPath:config,fetchImpl,now:()=>1000000})};
@@ -82,7 +82,7 @@ test('actual SDK forwards bounded coverage query and period filters without trun
  const {createMcpHandler}=await import('@modelcontextprotocol/server');
  const seen=[];const prefix='June & source / café? ';const query=prefix+'x'.repeat(200-prefix.length);
  assert.equal(query.length,200);
- const f=await fixture(t,async(url)=>{const parsed=new URL(url);seen.push(parsed);assert.equal(parsed.origin,'https://studio.chaiwithjai.com');assert.equal(parsed.pathname,'/api/studio/defiant-evidence/example_org/coverage');return response({coverageKind:'served-evidence-coverage',inventoryComplete:false,filters:{query:parsed.searchParams.get('query'),fromMonth:parsed.searchParams.get('fromMonth'),toMonth:parsed.searchParams.get('toMonth')},items:[]});});
+ const f=await fixture(t,async(url)=>{const parsed=new URL(url);seen.push(parsed);assert.equal(parsed.origin,'https://client.defiantxrecords.com');assert.equal(parsed.pathname,'/api/studio/defiant-evidence/example_org/coverage');return response({coverageKind:'served-evidence-coverage',inventoryComplete:false,filters:{query:parsed.searchParams.get('query'),fromMonth:parsed.searchParams.get('fromMonth'),toMonth:parsed.searchParams.get('toMonth')},items:[]});});
  const handler=createMcpHandler(()=>f.bridge.createServer(),{responseMode:'json'});
  const client=new Client({name:'coverage-bridge-contract',version:'1.0.0'},{versionNegotiation:{mode:'auto'}});
  t.after(async()=>{await client.close();await handler.close();});

@@ -2,7 +2,7 @@ import {open,lstat,rename,unlink,link} from 'node:fs/promises';
 import {constants} from 'node:fs';
 import {dirname,isAbsolute,join} from 'node:path';
 import {createHash,randomBytes} from 'node:crypto';
-export const EVIDENCE_ORIGIN='https://studio.chaiwithjai.com';
+export const EVIDENCE_ORIGIN='https://client.defiantxrecords.com';
 const fail=(status=503)=>Object.assign(new Error('Private evidence authorization unavailable'),{status});
 const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===[...keys].sort().join(',');
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));

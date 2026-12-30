@@ -28097,7 +28097,7 @@ import { open, lstat, rename, unlink, link } from "node:fs/promises";
 import { constants } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
-var EVIDENCE_ORIGIN = "https://studio.chaiwithjai.com";
+var EVIDENCE_ORIGIN = "https://client.defiantxrecords.com";
 var fail = (status = 503) => Object.assign(new Error("Private evidence authorization unavailable"), { status });
 var exact = (v, keys) => v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).sort().join(",") === [...keys].sort().join(",");
 var pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
