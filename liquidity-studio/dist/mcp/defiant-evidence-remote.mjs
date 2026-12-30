@@ -44092,6 +44092,7 @@ function createEvidenceOAuth({ store, clients = [], inspectClient, approveActor,
         const absolute = user.expiresAt;
         if (!Number.isSafeInteger(absolute) || absolute <= now()) throw error46(400, "invalid_grant");
         const accessExpiry = Math.min(now() + FIVE, absolute), familyId = context.familyId || randomBytes(16).toString("hex");
+        const refreshToken = c.grants.includes("refresh_token") ? token.refreshToken : void 0;
         await write((s) => {
           let retained = [];
           if (context.familyId) {
@@ -44105,11 +44106,10 @@ function createEvidenceOAuth({ store, clients = [], inspectClient, approveActor,
             if (!t?.codeConsumed || t.status !== "code-issued" || t.grantId || !equal(t.codeHash, context.codeHash)) throw error46(400, "invalid_grant");
             if (s.families.length >= 64) throw error46(503, "temporarily_unavailable");
           }
-          const grant = { id: familyId, userId: user.userId, uid: user.uid, organizationId: user.organizationId, approvedAt: user.approvedAt, expiresAt: absolute, accessExpiresAt: accessExpiry, clientId: c.id, clientName: c.name, resource, scope: EVIDENCE_SCOPE, accessHash: hash12(token.accessToken), accessTokens: retained, refreshHash: c.grants.includes("refresh_token") ? hash12(token.refreshToken) : null, revoked: false };
+          const grant = { id: familyId, userId: user.userId, uid: user.uid, organizationId: user.organizationId, approvedAt: user.approvedAt, expiresAt: refreshToken ? absolute : accessExpiry, accessExpiresAt: accessExpiry, clientId: c.id, clientName: c.name, resource, scope: EVIDENCE_SCOPE, accessHash: hash12(token.accessToken), accessTokens: retained, refreshHash: refreshToken ? hash12(refreshToken) : null, revoked: false };
           return { ...s, transactions: s.transactions.map((t) => t.id === context.codeId ? { ...t, grantId: familyId } : t), families: context.familyId ? s.families.map((g) => g.id === familyId ? { ...g, ...grant, claim: null } : g) : [...s.families, grant] };
         });
-        const refresh = c.grants.includes("refresh_token");
-        return { ...token, accessTokenExpiresAt: new Date(accessExpiry), refreshToken: refresh ? token.refreshToken : void 0, refreshTokenExpiresAt: refresh ? new Date(absolute) : void 0, scope: [EVIDENCE_SCOPE], client: c, user };
+        return { ...token, accessTokenExpiresAt: new Date(accessExpiry), refreshToken, refreshTokenExpiresAt: refreshToken ? new Date(absolute) : void 0, scope: [EVIDENCE_SCOPE], client: c, user };
       }
     };
   }
@@ -44126,8 +44126,15 @@ function createEvidenceOAuth({ store, clients = [], inspectClient, approveActor,
       const registered = { client_id: "dcr_" + random(), client_name, redirect_uris: [...redirect_uris], grant_types: [...grant_types], response_types: ["code"], token_endpoint_auth_method, client_id_issued_at: Math.floor(now() / 1e3) };
       await write((s) => {
         s = rate(s, "register");
-        if (s.clients.length >= 64 || hasClient(s, registered.client_id)) throw error46(503, "temporarily_unavailable");
-        return { ...s, clients: [...s.clients, registered] };
+        if (hasClient(s, registered.client_id)) throw error46(503, "temporarily_unavailable");
+        const clients2 = [...s.clients];
+        if (clients2.length >= 64) {
+          const active = /* @__PURE__ */ new Set([...s.transactions.map((t) => t.clientId), ...s.families.filter((g) => !g.revoked).map((g) => g.clientId)]);
+          const oldestUnused = clients2.findIndex((c) => !active.has(c.client_id));
+          if (oldestUnused === -1) throw error46(503, "temporarily_unavailable");
+          clients2.splice(oldestUnused, 1);
+        }
+        return { ...s, clients: [...clients2, registered] };
       });
       return structuredClone(registered);
     },
@@ -44143,6 +44150,7 @@ function createEvidenceOAuth({ store, clients = [], inspectClient, approveActor,
       if (!c.grants.includes("authorization_code") || !c.redirectUris.includes(input.redirect_uri)) throw error46(400, "invalid_client");
       const id7 = random(), cookie = random(), expiresAt = now() + FIVE;
       await write((s) => {
+        if (!hasClient(s, c.id)) throw error46(400, "invalid_client");
         if (s.transactions.length >= 128) throw error46(503, "temporarily_unavailable");
         return { ...s, transactions: [...s.transactions, { id: id7, cookieHash: hash12(cookie), clientId: c.id, clientName: c.name, resource, redirectUri: input.redirect_uri, state: input.state, challenge: input.code_challenge, expiresAt, status: "pending", inspections: [], attempts: 0, decisionAttempts: 0 }] };
       });

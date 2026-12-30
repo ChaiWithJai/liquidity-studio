@@ -129,6 +129,20 @@ test('a 65th registration evicts the oldest unused client, preserving active tra
  assert.equal((await f.oauth.verifyAccessToken(refreshed.access_token)).clientId,granted.clientId);
 });
 
+test('a code-only grant stops being active when its access token expires',async t=>{
+ const f=await fixture(t),redirectUri='https://claude.ai/api/mcp/auth_callback';
+ const selected={clientId:(await f.oauth.register({redirect_uris:[redirectUri]})).client_id,redirectUri};
+ const list=()=>f.oauth.list({bearer:'google-fixture',organizationId:'org'});
+ const token=await f.exchange(await f.code(selected),selected);
+ assert.equal(token.refresh_token,undefined);
+ assert.equal((await list()).grants[0].expiresAt,f.time()+300000);
+ f.advance(299999);
+ assert.equal((await list()).grants.length,1);
+ f.advance(1);
+ assert.deepEqual((await list()).grants,[]);
+ await assert.rejects(f.oauth.verifyAccessToken(token.access_token),{status:401});
+});
+
 test('retained and current access expire at their original five-minute deadlines, never at refresh time',async t=>{
  const f=await fixture(t),first=await f.exchange(await f.code());const original=await f.oauth.verifyAccessToken(first.access_token);f.advance(1000);const next=await f.oauth.token({grant_type:'refresh_token',client_id:client.clientId,resource:EVIDENCE_RESOURCE,refresh_token:first.refresh_token});const family=await f.oauth.verifyAccessToken(next.access_token);assert.equal(family.expiresAt,original.expiresAt);assert.equal(family.accessTokens[0].expiresAt,original.accessExpiresAt);assert.equal(family.accessExpiresAt,f.time()+300000);
  f.advance(299001);await assert.rejects(f.oauth.verifyAccessToken(first.access_token),{status:401});assert.equal((await f.oauth.verifyAccessToken(next.access_token)).id,family.id);f.advance(1000);await assert.rejects(f.oauth.verifyAccessToken(next.access_token),{status:401});
