@@ -43871,7 +43871,7 @@ function createDefiantEvidenceService({ organizationId: organizationId2, authori
 
 // server/defiant-evidence-oauth.js
 import { createHash as createHash6, randomBytes, timingSafeEqual } from "node:crypto";
-var DEFAULT_HOST = "studio.chaiwithjai.com";
+var DEFAULT_HOST = "client.defiantxrecords.com";
 var hostname3 = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*(?=[a-z0-9-]*[a-z])[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?![\s\S])/;
 function evidenceEndpoints(canonicalHost = DEFAULT_HOST) {
   const origin = "https://" + canonicalHost;

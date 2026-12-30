@@ -9,7 +9,7 @@ const org='example_org',grant='1'.repeat(32),start=1700000000000;
 const credentials=(char='a',accessExpiresAt=start+300000)=>({organizationId:org,accessToken:`ea.${grant}.${char.repeat(43)}`,renewalToken:`er.${grant}.${char.toUpperCase().repeat(43)}`,accessExpiresAt,expiresAt:start+28800000});
 async function fixture(t,fetchImpl,initial){
  const dir=await mkdtemp(join(tmpdir(),'scoped-evidence-client-'));await chmod(dir,0o700);t.after(()=>rm(dir,{recursive:true,force:true}));
- const configurationPath=join(dir,'config'),credentialFile=join(dir,'credential');await writeFile(configurationPath,JSON.stringify({version:1,organizationId:org,origin:'https://studio.chaiwithjai.com',credentialFile}),{mode:0o600});if(initial)await writeFile(credentialFile,JSON.stringify({version:2,...initial}),{mode:0o600});
+ const configurationPath=join(dir,'config'),credentialFile=join(dir,'credential');await writeFile(configurationPath,JSON.stringify({version:1,organizationId:org,origin:'https://client.defiantxrecords.com',credentialFile}),{mode:0o600});if(initial)await writeFile(credentialFile,JSON.stringify({version:2,...initial}),{mode:0o600});
  let clock=start;const options={configurationPath,fetchImpl,now:()=>clock,sleep:async ms=>{clock+=ms;}};
  return {dir,credentialFile,options,auth:await createEvidenceClientAuth(options),advance:ms=>clock+=ms};
 }
@@ -19,7 +19,7 @@ test('explicit pairing outputs only manual code URL and stores only scoped owner
   if(url.endsWith('/begin')){verifierHash=body.verifierHash;assert.equal(body.verifier,undefined);return Response.json({pairingId:'2'.repeat(32),organizationId:org,clientName:body.clientName,expiresAt:start+300000});}
   assert.ok(url.endsWith('/exchange'));assert.equal(createHash('sha256').update(body.verifier).digest('hex'),verifierHash);if(++attempts===1)return new Response('',{status:403});return Response.json(credentials());
  });
- await f.auth.pair({report:item=>reports.push(item)});assert.equal(attempts,2);assert.deepEqual(reports,[{pairingId:'2'.repeat(32),url:'https://studio.chaiwithjai.com/?org=example_org&tab=strategy',expiresAt:start+300000}]);
+ await f.auth.pair({report:item=>reports.push(item)});assert.equal(attempts,2);assert.deepEqual(reports,[{pairingId:'2'.repeat(32),url:'https://client.defiantxrecords.com/?org=example_org&tab=strategy',expiresAt:start+300000}]);
  const stored=JSON.parse(await readFile(f.credentialFile));assert.equal(stored.version,2);assert.equal(stored.accessToken,credentials().accessToken);assert.equal((await lstat(f.credentialFile)).mode&0o777,0o600);assert.equal(JSON.stringify(reports).includes(stored.renewalToken),false);await assert.rejects(f.auth.pair());
 });
 test('on-demand renewal singleflight rotates once and preserves absolute expiry',async t=>{

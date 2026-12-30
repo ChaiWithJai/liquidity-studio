@@ -1,5 +1,5 @@
 import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
-const DEFAULT_HOST='studio.chaiwithjai.com';
+const DEFAULT_HOST='client.defiantxrecords.com';
 const hostname=/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*(?=[a-z0-9-]*[a-z])[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?![\s\S])/;
 export function evidenceEndpoints(canonicalHost=DEFAULT_HOST){
  const origin='https://'+canonicalHost;

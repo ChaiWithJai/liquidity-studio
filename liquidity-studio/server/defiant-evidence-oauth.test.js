@@ -80,7 +80,7 @@ test('invalid short PKCE verifier is consumed by actual patched engine, not retr
 
 test('deployment host configuration preserves the configured canonical host and exact aliases',()=>{
  const canonical='client.defiantxrecords.com',run='liquidity-studio-x4fdad2sga-uk.a.run.app';
- assert.deepEqual(oauthHostConfiguration(),['studio.chaiwithjai.com',run]);
+ assert.deepEqual(oauthHostConfiguration(),[canonical,run]);
  assert.deepEqual(oauthHostConfiguration(JSON.stringify([canonical,run])),[canonical,run]);
  assert.deepEqual(oauthHostConfiguration([run]),[run]);
  assert.deepEqual(oauthHostConfiguration(['localhost']),['localhost']);
